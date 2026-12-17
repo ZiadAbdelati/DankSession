@@ -32,7 +32,7 @@ PluginSettings {
                 "--auto-restore=" + (root.loadValue("autoRestore", false) === true),
                 "--capture-unconfigured=" + (root.loadValue("captureUnconfigured", true) !== false),
                 "--capture-titles=" + (root.loadValue("captureTitles", false) === true),
-                "--capture-interval=" + Math.round(root.loadValue("captureInterval", 15)),
+                "--capture-interval=" + Math.round(root.loadValue("captureInterval", 60)),
                 "--restore-timeout=" + Math.round(root.loadValue("restoreTimeout", 20))
             ]
             configureProcess.running = true
@@ -143,7 +143,7 @@ PluginSettings {
         description: "Periodic safety saves while automatic saving is enabled; window changes are saved sooner."
         minimum: 5
         maximum: 120
-        defaultValue: 15
+        defaultValue: 60
     }
 
     SliderSetting {

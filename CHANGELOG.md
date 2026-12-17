@@ -6,6 +6,8 @@ as its GitHub release notes.
 
 ## [Unreleased]
 
+- Periodic autosaves now default to 60 seconds. Desktop events still trigger earlier captures.
+
 ## [0.3.6] - 2026-09-20
 
 - Reorganized the README to keep what the plugin is, requirements, install, a first-run checklist, and a table of guides; widget behavior, application rules, restore behavior and limitations, and the command table moved into `docs/widget.md`, `docs/configuration.md`, and `docs/cli.md`, with the development and design notes folded into `CONTRIBUTING.md`.

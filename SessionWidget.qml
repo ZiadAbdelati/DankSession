@@ -14,7 +14,7 @@ PluginComponent {
     property bool autoCapture: true
     property bool captureUnconfigured: true
     property bool captureTitles: false
-    property int captureInterval: 15
+    property int captureInterval: 60
     property int restoreTimeout: 20
     property var sessionStatus: ({saved: false, windows: 0, managed: 0, workspaces: 0})
     property string actionOutput: ""
@@ -65,7 +65,7 @@ PluginComponent {
         autoRestore = pluginService.loadPluginData(pluginId, "autoRestore", false) === true
         captureUnconfigured = pluginService.loadPluginData(pluginId, "captureUnconfigured", true) !== false
         captureTitles = pluginService.loadPluginData(pluginId, "captureTitles", false) === true
-        captureInterval = pluginService.loadPluginData(pluginId, "captureInterval", 15) || 15
+        captureInterval = pluginService.loadPluginData(pluginId, "captureInterval", 60) || 60
         restoreTimeout = pluginService.loadPluginData(pluginId, "restoreTimeout", 20) || 20
         syncConfiguration()
     }
@@ -239,7 +239,7 @@ PluginComponent {
         property string savedAge: ""
         property bool autoCapture: true
         property bool autoRestore: false
-        property int captureInterval: 15
+        property int captureInterval: 60
         property bool statusError: false
         property bool configureError: false
         property bool actionError: false

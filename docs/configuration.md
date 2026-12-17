@@ -13,7 +13,7 @@ command lines. Applications must opt into relaunching through
   "captureUnconfigured": true,
   "captureTitles": false,
   "debounceMs": 750,
-  "captureIntervalSeconds": 15,
+  "captureIntervalSeconds": 60,
   "restoreTimeoutSeconds": 20,
   "applications": [
     {

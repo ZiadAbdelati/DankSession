@@ -20,6 +20,7 @@ import (
 )
 
 const SchemaVersion = 1
+const defaultCaptureInterval = 60
 
 type Match struct {
 	Class        string `json:"class,omitempty"`
@@ -141,7 +142,7 @@ func DefaultConfig() Config {
 		AutoCapture:         true,
 		CaptureUnconfigured: true,
 		DebounceMS:          750,
-		CaptureInterval:     15,
+		CaptureInterval:     defaultCaptureInterval,
 		RestoreTimeout:      20,
 	}
 }
@@ -178,7 +179,7 @@ func (m *Manager) LoadConfig() (Config, error) {
 		cfg.DebounceMS = 100
 	}
 	if cfg.CaptureInterval < 1 {
-		cfg.CaptureInterval = 15
+		cfg.CaptureInterval = defaultCaptureInterval
 	}
 	if cfg.RestoreTimeout < 1 {
 		cfg.RestoreTimeout = 20

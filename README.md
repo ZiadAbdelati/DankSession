@@ -85,6 +85,30 @@ applications, add their launch rules in `~/.config/danksession/config.json`
 and run `danksession restore`. See the [application rules](docs/configuration.md#application-rules)
 and [CLI reference](docs/cli.md).
 
+### Automatic capture with systemd
+
+Create `~/.config/systemd/user/danksession.service`:
+
+```ini
+[Unit]
+Description=Capture and restore the DankSession desktop state
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/danksession daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+Then run `systemctl --user daemon-reload` and
+`systemctl --user enable --now danksession.service`. Your graphical session
+must activate `graphical-session.target` and provide Hyprland's environment
+to the systemd user manager. The daemon saves every 60 seconds by default
+and also saves after relevant desktop events.
+
 ### Optional DMS widget with Nix / Home Manager
 
 ```nix
@@ -126,27 +150,8 @@ cp -R dist/dev/share/dms-plugins/DankSession/. \
   "$HOME/.config/DankMaterialShell/plugins/DankSession/"
 ```
 
-Create `~/.config/systemd/user/danksession.service`:
-
-```ini
-[Unit]
-Description=Capture and restore the DankSession desktop state
-PartOf=graphical-session.target
-After=graphical-session.target
-
-[Service]
-ExecStart=%h/.local/bin/danksession daemon
-Restart=on-failure
-RestartSec=2
-
-[Install]
-WantedBy=graphical-session.target
-```
-
-Then run `systemctl --user daemon-reload` and
-`systemctl --user enable --now danksession.service`. Your graphical session
-must activate `graphical-session.target` and provide Hyprland's environment
-to the systemd user manager. Ensure `~/.local/bin` is in DMS's `PATH`.
+Start the [same user service](#automatic-capture-with-systemd) for the backend.
+Ensure `~/.local/bin` is in DMS's `PATH`.
 
 ## First run with the DMS widget
 

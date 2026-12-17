@@ -25,7 +25,7 @@ reopen the widget to inspect the result.
 - **Automatic saving** pauses or resumes background capture without stopping
   the daemon. Manual **Save now** remains available while paused.
 - **Save frequency** controls periodic safety saves (5 to 120 seconds, default
-  15); desktop events can save sooner.
+  60); desktop events can save sooner.
 - **Restore after login** sets a backend preference. Enable
   `services.dankSession.autoStart` separately to start the daemon at graphical
   login.
