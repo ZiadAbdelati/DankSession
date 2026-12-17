@@ -46,6 +46,8 @@ type Window struct {
 	Tags             []string     `json:"tags"`
 	StableID         string       `json:"stableId"`
 	ColumnWidth      float64      `json:"-"`
+	ColumnIndex      *int         `json:"-"`
+	RowIndex         *int         `json:"-"`
 }
 
 type Monitor struct {
@@ -129,43 +131,51 @@ func (c *Client) Desktop(ctx context.Context) (Desktop, error) {
 	if err := c.query(ctx, "activewindow", &desktop.ActiveWindow); err != nil {
 		return Desktop{}, err
 	}
-	if err := c.scrollingWidths(ctx, &desktop); err != nil {
+	if err := c.desktopScrolling(ctx, &desktop); err != nil {
 		return Desktop{}, err
 	}
 	return desktop, nil
 }
 
-// Query every tiled scrolling window in one read-only Lua call. Client pixel
-// sizes include layout gaps and decorations and can still be animating, so
-// they cannot reliably recover the compositor's actual column fraction.
-func (c *Client) scrollingWidths(ctx context.Context, desktop *Desktop) error {
+func (c *Client) desktopScrolling(ctx context.Context, desktop *Desktop) error {
 	workspaces := map[int]bool{}
 	for _, workspace := range desktop.Workspaces {
 		workspaces[workspace.ID] = workspace.TiledLayout == "scrolling"
 	}
 	var indices []int
-	var addresses []string
 	for i, window := range desktop.Windows {
 		if window.Mapped && !window.Hidden && !window.Floating && workspaces[window.Workspace.ID] {
 			indices = append(indices, i)
-			addresses = append(addresses, strconv.Quote("address:"+window.Address))
 		}
 	}
+	return c.refreshScrolling(ctx, desktop.Windows, indices)
+}
+
+func (c *Client) refreshScrolling(ctx context.Context, windows []Window, indices []int) error {
 	if len(indices) == 0 {
 		return nil
 	}
+	addresses := make([]string, len(indices))
+	for i, index := range indices {
+		addresses[i] = strconv.Quote("address:" + windows[index].Address)
+	}
 	expression := `return (function()
-local widths = {}
+local entries = {}
+local function number(value)
+    return type(value) == "number" and string.format("%.17g", value) or "null"
+end
 for _, selector in ipairs({` + strings.Join(addresses, ",") + `}) do
     local window = hl.get_window(selector)
-    local column = window and window.layout and window.layout.column
-    if column and type(column.width) == "number" then
-        widths[#widths + 1] = string.format("%.17g", column.width)
+    local layout = window and window.layout
+    local column = layout and layout.column
+    if column then
+        entries[#entries + 1] = string.format('{"width":%s,"column":%s,"row":%s}',
+            number(column.width), number(column.index), number(layout.index_in_column))
     else
-        widths[#widths + 1] = "null"
+        entries[#entries + 1] = "null"
     end
 end
-return "[" .. table.concat(widths, ",") .. "]"
+return "[" .. table.concat(entries, ",") .. "]"
 end)()`
 	args, err := c.args(ctx, "repl", expression)
 	if err != nil {
@@ -173,27 +183,39 @@ end)()`
 	}
 	out, err := exec.CommandContext(ctx, c.Hyprctl, args...).Output()
 	if err != nil {
-		return fmt.Errorf("query scrolling column widths: %w", err)
+		return fmt.Errorf("query scrolling window layout: %w", err)
 	}
-	return applyScrollingWidths(desktop, indices, out)
+	return applyScrollingLayout(windows, indices, out)
 }
 
-func applyScrollingWidths(desktop *Desktop, indices []int, data []byte) error {
-	var widths []*float64
-	if err := json.Unmarshal(data, &widths); err != nil {
-		return fmt.Errorf("decode scrolling column widths: %w", err)
+func applyScrollingLayout(windows []Window, indices []int, data []byte) error {
+	var layouts []struct {
+		Width  *float64 `json:"width"`
+		Column *int     `json:"column"`
+		Row    *int     `json:"row"`
 	}
-	if len(widths) != len(indices) {
-		return fmt.Errorf("scrolling column widths: got %d entries, expected %d", len(widths), len(indices))
+	if err := json.Unmarshal(data, &layouts); err != nil {
+		return fmt.Errorf("decode scrolling window layout: %w", err)
 	}
-	for i, width := range widths {
-		if width == nil {
-			continue
-		}
-		if *width <= 0 || math.IsNaN(*width) || math.IsInf(*width, 0) {
+	if len(layouts) != len(indices) {
+		return fmt.Errorf("scrolling window layout: got %d entries, expected %d", len(layouts), len(indices))
+	}
+	for _, layout := range layouts {
+		if width := layout.Width; width != nil && (*width <= 0 || math.IsNaN(*width) || math.IsInf(*width, 0)) {
 			return fmt.Errorf("scrolling column width must be finite and positive")
 		}
-		desktop.Windows[indices[i]].ColumnWidth = *width
+		if (layout.Column != nil && *layout.Column < 0) || (layout.Row != nil && *layout.Row < 0) {
+			return fmt.Errorf("scrolling column and row indices must be nonnegative")
+		}
+	}
+	for i, layout := range layouts {
+		window := &windows[indices[i]]
+		window.ColumnWidth = 0
+		if layout.Width != nil {
+			window.ColumnWidth = *layout.Width
+		}
+		window.ColumnIndex = layout.Column
+		window.RowIndex = layout.Row
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type Layout struct {
 	Row         int     `json:"row"`
 	ColumnWidth float64 `json:"columnWidth"`
 	Centered    bool    `json:"centered,omitempty"`
+	NativeOrder bool    `json:"nativeOrder,omitempty"`
 }
 
 type Window struct {
@@ -276,18 +278,33 @@ func BuildSnapshot(desktop hyprland.Desktop, cfg Config, now time.Time) Snapshot
 	sort.Ints(workspaceIDs)
 	for _, workspaceID := range workspaceIDs {
 		candidates := byWorkspace[workspaceID]
+		nativeOrder := layouts[workspaceID] == "scrolling"
+		for _, item := range candidates {
+			window := item.window
+			if !window.Floating && (window.ColumnIndex == nil || window.RowIndex == nil) {
+				nativeOrder = false
+				break
+			}
+		}
 		sort.SliceStable(candidates, func(i, j int) bool {
-			if candidates[i].window.Floating != candidates[j].window.Floating {
-				return !candidates[i].window.Floating
+			left, right := candidates[i].window, candidates[j].window
+			if left.Floating != right.Floating {
+				return !left.Floating
 			}
-			if candidates[i].window.At[0] != candidates[j].window.At[0] {
-				return candidates[i].window.At[0] < candidates[j].window.At[0]
+			if nativeOrder && !left.Floating {
+				if *left.ColumnIndex != *right.ColumnIndex {
+					return *left.ColumnIndex < *right.ColumnIndex
+				}
+				return *left.RowIndex < *right.RowIndex
 			}
-			return candidates[i].window.At[1] < candidates[j].window.At[1]
+			if left.At[0] != right.At[0] {
+				return left.At[0] < right.At[0]
+			}
+			return left.At[1] < right.At[1]
 		})
 
 		column := -1
-		columnX := math.MinInt
+		columnPosition := math.MinInt
 		row := 0
 		for _, item := range candidates {
 			window := item.window
@@ -319,9 +336,15 @@ func BuildSnapshot(desktop hyprland.Desktop, cfg Config, now time.Time) Snapshot
 				saved.Monitor = monitor.Name
 			}
 			if !window.Floating && ok && layouts[window.Workspace.ID] == "scrolling" {
-				if columnX == math.MinInt || abs(window.At[0]-columnX) > 16 {
+				position := window.At[0]
+				newColumn := columnPosition == math.MinInt || abs(position-columnPosition) > 16
+				if nativeOrder {
+					position = *window.ColumnIndex
+					newColumn = position != columnPosition
+				}
+				if newColumn {
 					column++
-					columnX = window.At[0]
+					columnPosition = position
 					row = 0
 				} else {
 					row++
@@ -332,7 +355,7 @@ func BuildSnapshot(desktop hyprland.Desktop, cfg Config, now time.Time) Snapshot
 					width = snapWidth(float64(window.Size[0]+8) / float64(logicalWidth))
 				}
 				centered := abs((window.At[0]+window.Size[0]/2)-(monitor.X+logicalWidth/2)) <= 16
-				saved.Layout = &Layout{Name: "scrolling", Column: column, Row: row, ColumnWidth: width, Centered: centered}
+				saved.Layout = &Layout{Name: "scrolling", Column: column, Row: row, ColumnWidth: width, Centered: centered, NativeOrder: nativeOrder}
 			}
 			snapshot.Windows = append(snapshot.Windows, saved)
 		}
@@ -668,6 +691,16 @@ func (m *Manager) Restore(ctx context.Context, dryRun, noLaunch bool) (result Re
 		if !complete || !needsTopologyRestore(savedWindows) {
 			continue
 		}
+		nativeOrder := true
+		for _, saved := range savedWindows {
+			if !saved.Layout.NativeOrder {
+				nativeOrder = false
+				break
+			}
+		}
+		if nativeOrder && scrollingTopologyMatches(savedWindows, layoutDesktop.Windows, matches) {
+			continue
+		}
 		sort.SliceStable(savedWindows, func(i, j int) bool {
 			if savedWindows[i].Layout.Column != savedWindows[j].Layout.Column {
 				return savedWindows[i].Layout.Column < savedWindows[j].Layout.Column
@@ -694,13 +727,22 @@ func (m *Manager) Restore(ctx context.Context, dryRun, noLaunch bool) (result Re
 				return result, err
 			}
 			delete(staged, current.Address)
-			if saved.Layout.Row > 0 {
+			if !nativeOrder && saved.Layout.Row > 0 {
 				if err := m.Compositor.Dispatch(ctx, "focuswindow", "address:"+current.Address); err != nil {
 					return result, err
 				}
 				if err := m.Compositor.Dispatch(ctx, "layoutmsg", "consume_or_expel prev"); err != nil {
 					return result, err
 				}
+			}
+		}
+		if nativeOrder && !dryRun {
+			placed, err := m.Compositor.Desktop(ctx)
+			if err != nil {
+				return result, err
+			}
+			if err := m.restoreNativeScrollingOrder(ctx, savedWindows, placed.Windows, matches); err != nil {
+				return result, fmt.Errorf("restore scrolling order on workspace %d: %w", workspaceID, err)
 			}
 		}
 	}
@@ -805,6 +847,74 @@ func needsTopologyRestore(windows []Window) bool {
 		return true
 	}
 	return len(windows) == 1 && windows[0].Layout != nil && windows[0].Layout.Row > 0
+}
+
+func scrollingTopologyMatches(saved []Window, current []hyprland.Window, matches map[string]hyprland.Window) bool {
+	byAddress := make(map[string]hyprland.Window, len(current))
+	for _, window := range current {
+		byAddress[window.Address] = window
+	}
+	for _, window := range saved {
+		live := byAddress[matches[window.Slot].Address]
+		if live.Workspace.ID != window.Workspace.ID || live.ColumnIndex == nil || live.RowIndex == nil ||
+			*live.ColumnIndex != window.Layout.Column || *live.RowIndex != window.Layout.Row {
+			return false
+		}
+	}
+	return true
+}
+
+// After staging and reinsertion, each window starts in its own column. The
+// compositor controls where it inserts that column. Read the resulting order
+// and use native tape swaps to build the saved prefix one window at a time.
+func (m *Manager) restoreNativeScrollingOrder(ctx context.Context, saved []Window, current []hyprland.Window, matches map[string]hyprland.Window) error {
+	workspaceID := saved[0].Workspace.ID
+	order := make([]string, len(saved))
+	for _, window := range current {
+		if window.Workspace.ID != workspaceID || !window.Mapped || window.Floating {
+			continue
+		}
+		if window.ColumnIndex == nil || window.RowIndex == nil || *window.RowIndex != 0 ||
+			*window.ColumnIndex < 0 || *window.ColumnIndex >= len(order) || order[*window.ColumnIndex] != "" {
+			return errors.New("expected a separate scrolling column for each reinserted window")
+		}
+		order[*window.ColumnIndex] = window.Address
+	}
+	// Confirm the workspace still contains precisely the planned windows
+	// before using focus-dependent layout commands.
+	for _, window := range saved {
+		if !slices.Contains(order, matches[window.Slot].Address) {
+			return fmt.Errorf("reinserted window %s is missing from the scrolling tape", window.Slot)
+		}
+	}
+
+	placedColumns := 0
+	for i, window := range saved {
+		address := matches[window.Slot].Address
+		index := slices.Index(order, address)
+		stack := i > 0 && saved[i-1].Layout.Column == window.Layout.Column
+		if index != placedColumns || stack {
+			if err := m.Compositor.Dispatch(ctx, "focuswindow", "address:"+address); err != nil {
+				return err
+			}
+		}
+		for index > placedColumns {
+			if err := m.Compositor.Dispatch(ctx, "layoutmsg", "swapcol l"); err != nil {
+				return err
+			}
+			order[index], order[index-1] = order[index-1], order[index]
+			index--
+		}
+		if stack {
+			if err := m.Compositor.Dispatch(ctx, "layoutmsg", "consume_or_expel prev"); err != nil {
+				return err
+			}
+			order = slices.Delete(order, index, index+1)
+		} else {
+			placedColumns++
+		}
+	}
+	return nil
 }
 
 func matchWindows(saved []Window, current []hyprland.Window, cfg Config) (map[string]hyprland.Window, []Window) {

@@ -78,28 +78,38 @@ func TestDispatchExpressionRejectsLegacyOrMalformedActions(t *testing.T) {
 	}
 }
 
-func TestApplyScrollingWidthsPreservesPrecisionAndMissingLayout(t *testing.T) {
-	desktop := Desktop{Windows: make([]Window, 3)}
-	if err := applyScrollingWidths(&desktop, []int{2, 0}, []byte(`[0.4567890123456789,null]`)); err != nil {
+func TestApplyScrollingLayoutPreservesPrecisionAndMissingLayout(t *testing.T) {
+	windows := make([]Window, 3)
+	zero := 0
+	windows[0] = Window{ColumnWidth: 0.5, ColumnIndex: &zero, RowIndex: &zero}
+	reply := `[{"width":0.4567890123456789,"column":0,"row":2},null]`
+	if err := applyScrollingLayout(windows, []int{2, 0}, []byte(reply)); err != nil {
 		t.Fatal(err)
 	}
-	if desktop.Windows[2].ColumnWidth != 0.4567890123456789 || desktop.Windows[0].ColumnWidth != 0 {
-		t.Fatalf("unexpected column widths: %#v", desktop.Windows)
+	if got := windows[2]; got.ColumnWidth != 0.4567890123456789 || got.ColumnIndex == nil || *got.ColumnIndex != 0 || got.RowIndex == nil || *got.RowIndex != 2 {
+		t.Fatalf("unexpected scrolling layout: %#v", got)
+	}
+	if got := windows[0]; got.ColumnWidth != 0 || got.ColumnIndex != nil || got.RowIndex != nil {
+		t.Fatalf("stale scrolling layout: %#v", got)
 	}
 }
 
-func TestApplyScrollingWidthsRejectsInvalidReplies(t *testing.T) {
-	for _, reply := range []string{`error: unavailable`, `{}`, `null`, `[]`, `[1,2]`, `["0.5"]`, `[0]`, `[-0.1]`, `[1e999]`} {
+func TestApplyScrollingLayoutRejectsInvalidReplies(t *testing.T) {
+	for _, reply := range []string{
+		`error: unavailable`, `{}`, `null`, `[]`, `[{},{}]`,
+		`[{"width":"0.5"}]`, `[{"width":0}]`, `[{"width":-0.1}]`, `[{"width":1e999}]`,
+		`[{"column":-1}]`, `[{"row":-1}]`, `[{"row":0.5}]`,
+	} {
 		t.Run(reply, func(t *testing.T) {
-			desktop := Desktop{Windows: make([]Window, 1)}
-			if err := applyScrollingWidths(&desktop, []int{0}, []byte(reply)); err == nil {
-				t.Fatal("accepted invalid width reply")
+			windows := make([]Window, 1)
+			if err := applyScrollingLayout(windows, []int{0}, []byte(reply)); err == nil {
+				t.Fatal("accepted invalid scrolling layout reply")
 			}
 		})
 	}
 }
 
-func TestScrollingWidthsBatchesOnlyRelevantWindows(t *testing.T) {
+func TestDesktopScrollingBatchesOnlyRelevantWindows(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", dir)
 	t.Setenv("HYPRLAND_INSTANCE_SIGNATURE", "chosen")
@@ -115,7 +125,7 @@ func TestScrollingWidthsBatchesOnlyRelevantWindows(t *testing.T) {
 	command := filepath.Join(dir, "hyprctl")
 	script := "#!/usr/bin/env sh\n" +
 		"printf '%s\\n' \"$@\" >> \"$DANKSESSION_TEST_CALLS\"\n" +
-		"printf '%s\\n' '[0.4567890123456789,0.25]'\n"
+		"printf '%s\\n' '[{\"width\":0.4567890123456789,\"column\":1,\"row\":0},{\"width\":0.25,\"column\":0,\"row\":0}]'\n"
 	if err := os.WriteFile(command, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +141,7 @@ func TestScrollingWidthsBatchesOnlyRelevantWindows(t *testing.T) {
 			{Address: "0x6", Mapped: true, Workspace: WorkspaceRef{ID: 1}},
 		},
 	}
-	if err := client.scrollingWidths(context.Background(), &desktop); err != nil {
+	if err := client.desktopScrolling(context.Background(), &desktop); err != nil {
 		t.Fatal(err)
 	}
 	if desktop.Windows[0].ColumnWidth != 0.4567890123456789 || desktop.Windows[5].ColumnWidth != 0.25 {
@@ -149,15 +159,15 @@ func TestScrollingWidthsBatchesOnlyRelevantWindows(t *testing.T) {
 		if err := os.WriteFile(command, []byte("#!/usr/bin/env sh\n"+script+"\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := client.scrollingWidths(context.Background(), &desktop); err == nil {
+		if err := client.desktopScrolling(context.Background(), &desktop); err == nil {
 			t.Fatalf("query failure was swallowed: %s", script)
 		}
 	}
 }
 
-func TestScrollingWidthsDoesNotQueryWithoutScrollingWindows(t *testing.T) {
+func TestDesktopScrollingDoesNotQueryWithoutScrollingWindows(t *testing.T) {
 	client := Client{Hyprctl: "/must-not-execute"}
-	if err := client.scrollingWidths(context.Background(), &Desktop{}); err != nil {
+	if err := client.desktopScrolling(context.Background(), &Desktop{}); err != nil {
 		t.Fatal(err)
 	}
 }

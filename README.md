@@ -1,10 +1,34 @@
 # DankSession
 
-Application session restoration for
-[DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell) on
-Hyprland. DankSession remembers open windows, workspaces, outputs,
-scrolling-column widths, focused windows, and floating geometry. A single Go
-binary provides the background service and the commands the DMS widget uses.
+DankSession saves and restores application windows across Hyprland outputs
+and workspaces. The Go command-line tool works on its own and also powers the
+optional [DankMaterialShell](https://github.com/AvengeMedia/DankMaterialShell)
+widget.
+
+## What this fork changes
+
+This fork of [alcxyz/DankSession](https://github.com/alcxyz/DankSession) adds
+support for sessions that use left-to-right scrolling on one output and
+right-to-left scrolling on another. It was motivated by a setup where DP-1
+scrolls right-to-left with
+[hypr-scrolling-rtl](https://github.com/ZiadAbdelati/hypr-scrolling-rtl)
+and DP-2 scrolls left-to-right.
+
+Capture records Hyprland's native column order and the window order inside
+each column. Sorting by screen coordinates reversed the saved order on DP-1.
+Restore checks where Hyprland inserted each window, reorders columns using
+native layout commands, and rebuilds stacks in their saved order. The restore
+uses the direction already configured on each workspace.
+
+If you used upstream DankSession, capture a new snapshot from your arranged
+desktop to record native scrolling order for right-to-left workspaces. The
+fork can still read existing snapshots.
+
+The fork builds on upstream's window matching, application relaunch, floating
+geometry, and scrolling size restoration. It covers regular workspaces, with
+tiled window sizes supported on the scrolling layout. Saved viewport
+information is limited to a centered-column hint. Missing or excluded tiled
+windows can prevent a workspace's columns and stacks from being rebuilt.
 
 ![DankSession showing saved windows, workspaces, and restore actions](assets/screenshot.png)
 
@@ -12,12 +36,12 @@ binary provides the background service and the commands the DMS widget uses.
 
 - **A saved snapshot of your desktop**, captured on window events and on a
   timer by a service that survives DMS restarts.
-- **Preview before you act.** The widget shows what a restore would launch,
+- **Preview before you act.** The CLI and widget show what a restore would launch,
   move, or skip without touching the desktop.
 - **Restore on demand or after login.** Configured applications relaunch in
   their own systemd user services; already-running windows are placed back.
-- **Scrolling-layout aware.** Column widths and stacked heights are read from
-  Hyprland's layout state, not guessed.
+- **Scrolling-layout aware.** Native column widths and stacked window order
+  are captured from Hyprland. Stacked heights are restored with tiled resize.
 - **Explicit and private.** Only applications you list can be relaunched,
   launch commands are never derived from running processes, and snapshots
   stay in local state with owner-only permissions.
@@ -30,18 +54,41 @@ tmux project switching instead of desktop windows.
 
 ## Requirements
 
-Hyprland, DankMaterialShell, `hyprctl`, and the `danksession` backend.
-Relaunching applications needs systemd 254 or newer. Size restoration targets
-Hyprland's Lua scrolling layout; other compositors are not supported yet.
+Hyprland with Lua IPC, `hyprctl`, and the `danksession` binary. The native
+scrolling metadata used by this fork is available in Hyprland 0.57.2.
+Relaunching applications needs systemd 254 or newer. The widget requires
+DankMaterialShell.
 
 ## Install
 
-Installing the DMS widget alone does not install or start the backend.
+### Command line
 
-### Nix / Home Manager
+Build from the fork with Go 1.24 or newer.
+
+```sh
+git clone https://github.com/ZiadAbdelati/DankSession.git
+cd DankSession
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/danksession" ./cmd/danksession
+```
+
+With `~/.local/bin` in your `PATH`, save and preview your current session.
+
+```sh
+danksession capture
+danksession restore --dry-run
+danksession restore --no-launch
+```
+
+The final command restores already-running windows. To relaunch missing
+applications, add their launch rules in `~/.config/danksession/config.json`
+and run `danksession restore`. See the [application rules](docs/configuration.md#application-rules)
+and [CLI reference](docs/cli.md).
+
+### Optional DMS widget with Nix / Home Manager
 
 ```nix
-inputs.danksession.url = "github:alcxyz/DankSession/v0.3.5";
+inputs.danksession.url = "github:ZiadAbdelati/DankSession";
 ```
 
 ```nix
@@ -50,14 +97,14 @@ inputs.danksession.url = "github:alcxyz/DankSession/v0.3.5";
 
   services.dankSession = {
     enable = true;
-    package = inputs.danksession.packages.${pkgs.stdenv.hostPlatform.system}.release;
+    package = inputs.danksession.packages.${pkgs.stdenv.hostPlatform.system}.default;
     autoStart = true;
   };
 
   # Use the plugin files staged beside the same helper build.
   programs.dank-material-shell.plugins.dankSession = {
     enable = true;
-    src = "${inputs.danksession.packages.${pkgs.stdenv.hostPlatform.system}.release}/share/dms-plugins/DankSession";
+    src = "${inputs.danksession.packages.${pkgs.stdenv.hostPlatform.system}.default}/share/dms-plugins/DankSession";
   };
 }
 ```
@@ -65,17 +112,17 @@ inputs.danksession.url = "github:alcxyz/DankSession/v0.3.5";
 The service starts with the next graphical session. `autoStart` defaults to
 `false` so installing the module does not silently enable restoration.
 
-### Manual
+### Optional DMS widget with manual packaging
 
 Package the backend and widget together (Go 1.24 or newer and Python 3):
 
 ```sh
-git clone --branch v0.3.5 https://github.com/alcxyz/DankSession.git
+git clone https://github.com/ZiadAbdelati/DankSession.git
 cd DankSession
-python3 scripts/package.py --release --output dist/release
-install -Dm755 dist/release/bin/danksession "$HOME/.local/bin/danksession"
+python3 scripts/package.py --output dist/dev
+install -Dm755 dist/dev/bin/danksession "$HOME/.local/bin/danksession"
 mkdir -p "$HOME/.config/DankMaterialShell/plugins/DankSession"
-cp -R dist/release/share/dms-plugins/DankSession/. \
+cp -R dist/dev/share/dms-plugins/DankSession/. \
   "$HOME/.config/DankMaterialShell/plugins/DankSession/"
 ```
 
@@ -101,7 +148,7 @@ Then run `systemctl --user daemon-reload` and
 must activate `graphical-session.target` and provide Hyprland's environment
 to the systemd user manager. Ensure `~/.local/bin` is in DMS's `PATH`.
 
-## First run
+## First run with the DMS widget
 
 1. Enable DankSession in DMS plugin settings and add it to your bar.
 2. Check `danksession status` reports `daemonRunning: true`.
