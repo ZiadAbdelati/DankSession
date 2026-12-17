@@ -127,6 +127,42 @@ func TestCaptureWritesPrivateAtomicState(t *testing.T) {
 	}
 }
 
+func TestRestorePreviousWithNewLaunchRule(t *testing.T) {
+	dir := t.TempDir()
+	manager := Manager{StatePath: filepath.Join(dir, "last.json"), ConfigPath: filepath.Join(dir, "config.json"), Compositor: &fakeCompositor{}}
+	cfg := DefaultConfig()
+	saved := BuildSnapshot(testDesktop(), cfg, time.Now())
+	for i := range saved.Windows {
+		saved.Windows[i].InitialClass = "foot"
+	}
+	path := manager.StatePath + ".previous"
+	if err := writeJSONAtomic(path, saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		perWindow, noLaunch bool
+		want                int
+	}{{false, false, 1}, {true, false, 2}, {true, true, 0}} {
+		cfg.Applications = []Application{{ID: "terminal", Command: []string{"foot"}, Match: Match{InitialClass: "^foot$"}, LaunchPerWindow: tc.perWindow}}
+		if err := manager.SaveConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		result, err := manager.RestoreFrom(context.Background(), path, true, tc.noLaunch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, op := range result.Operations {
+			if op.Kind == "launch" {
+				count++
+			}
+		}
+		if count != tc.want || result.Missing != 2 {
+			t.Fatalf("case %+v: unexpected preview %+v", tc, result)
+		}
+	}
+}
+
 func TestRestoreDryRunPlansTopologyWithoutDispatching(t *testing.T) {
 	directory := t.TempDir()
 	compositor := &fakeCompositor{desktop: testDesktop()}

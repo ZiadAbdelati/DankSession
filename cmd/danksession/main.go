@@ -70,10 +70,14 @@ func run(args []string) error {
 		flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 		dryRun := flags.Bool("dry-run", false, "print operations without changing the desktop")
 		noLaunch := flags.Bool("no-launch", false, "restore only applications that are already running")
+		previous := flags.Bool("previous", false, "restore the snapshot retained at Hyprland startup")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
-		result, err := manager.Restore(ctx, *dryRun, *noLaunch)
+		if *previous {
+			statePath += ".previous"
+		}
+		result, err := manager.RestoreFrom(ctx, statePath, *dryRun, *noLaunch)
 		if err != nil {
 			return err
 		}
@@ -335,7 +339,7 @@ func help() string {
 
 Usage:
   danksession capture
-  danksession restore [--dry-run] [--no-launch]
+  danksession restore [--previous] [--dry-run] [--no-launch]
   danksession status
   danksession configure [options]
   danksession exclusions list

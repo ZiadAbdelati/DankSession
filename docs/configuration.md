@@ -33,6 +33,11 @@ command lines. Applications must opt into relaunching through
 }
 ```
 
+For windows saved before a rule existed, restore matches current rules
+against saved class and title metadata. By default, DankSession launches each
+app once even if several windows are missing. Set `"launchPerWindow": true`
+on a rule to launch once per missing window, for example with `foot`.
+
 Unconfigured windows may have their running instance repositioned, but
 DankSession cannot relaunch them. Scratchpad-tagged and special-workspace
 windows are excluded automatically. Exclusions can also be managed from the

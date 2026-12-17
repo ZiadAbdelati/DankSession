@@ -61,6 +61,22 @@ DankMaterialShell.
 
 ## Install
 
+### Manual recovery after login
+
+The daemon keeps the incoming snapshot in `last.json.previous` before it
+starts saving the new desktop. Plain `restore` reads the current autosave,
+which may contain only the terminal you just opened. To recover the session
+from before a reboot, use:
+
+```sh
+danksession restore --previous --dry-run
+danksession restore --previous
+```
+
+Configure [launch rules](docs/configuration.md#application-rules) for the
+apps you want to reopen. This fork also applies new rules to previously
+unconfigured windows and supports `"launchPerWindow": true` for terminals.
+
 ### Command line
 
 Build from the fork with Go 1.24 or newer.

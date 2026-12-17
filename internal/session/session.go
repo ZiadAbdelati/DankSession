@@ -30,9 +30,10 @@ type Match struct {
 }
 
 type Application struct {
-	ID      string   `json:"id"`
-	Command []string `json:"command"`
-	Match   Match    `json:"match"`
+	LaunchPerWindow bool     `json:"launchPerWindow,omitempty"`
+	ID              string   `json:"id"`
+	Command         []string `json:"command"`
+	Match           Match    `json:"match"`
 }
 
 type Config struct {
@@ -365,7 +366,11 @@ func BuildSnapshot(desktop hyprland.Desktop, cfg Config, now time.Time) Snapshot
 }
 
 func (m *Manager) LoadSnapshot() (Snapshot, error) {
-	data, err := os.ReadFile(m.StatePath)
+	return loadSnapshot(m.StatePath)
+}
+
+func loadSnapshot(path string) (Snapshot, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -452,12 +457,17 @@ func summarizeSavedWindows(windows []Window, cfg Config) []SavedWindowSummary {
 }
 
 func (m *Manager) Restore(ctx context.Context, dryRun, noLaunch bool) (result RestoreResult, restoreErr error) {
+	return m.RestoreFrom(ctx, m.StatePath, dryRun, noLaunch)
+}
+
+// RestoreFrom shares the live capture lock even when reading a backup.
+func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch bool) (result RestoreResult, restoreErr error) {
 	unlock, err := m.LockOperation()
 	if err != nil {
 		return RestoreResult{}, err
 	}
 	defer unlock()
-	snapshot, err := m.LoadSnapshot()
+	snapshot, err := loadSnapshot(path)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -468,6 +478,9 @@ func (m *Manager) Restore(ctx context.Context, dryRun, noLaunch bool) (result Re
 	// Apply today's exclusions to historical snapshots as well as live windows.
 	eligible := snapshot.Windows[:0]
 	for _, saved := range snapshot.Windows {
+		if saved.Application == "" {
+			saved.Application = applicationFor(hyprland.Window{Class: saved.Class, InitialClass: saved.InitialClass, Title: saved.Title}, cfg.Applications)
+		}
 		if specialWorkspace(saved.Workspace) || excludedSaved(saved, cfg.Exclude) || (saved.Application == "" && !cfg.CaptureUnconfigured) {
 			continue
 		}
@@ -506,11 +519,8 @@ func (m *Manager) Restore(ctx context.Context, dryRun, noLaunch bool) (result Re
 	launched := map[string]bool{}
 	if !noLaunch {
 		for _, saved := range missing {
-			if saved.Application == "" || launched[saved.Application] {
-				continue
-			}
 			app, ok := configuredApplication(saved.Application, cfg.Applications)
-			if !ok {
+			if !ok || (launched[app.ID] && !app.LaunchPerWindow) {
 				continue
 			}
 			if excludedLiveMatch(saved, desktop.Windows, cfg) {
