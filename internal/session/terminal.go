@@ -277,6 +277,17 @@ func terminalCommand(app Application, state *Terminal) ([]string, string) {
 	default:
 		return app.Command, dir
 	}
+	// Fish normally runs startup commands in its own process group. Give
+	// the agent the foreground PTY so job control and recapture both work.
+	if shell := os.Getenv("SHELL"); filepath.IsAbs(shell) && filepath.Base(shell) == "fish" {
+		if _, err := exec.LookPath(shell); err == nil {
+			// Only the executable needs escaping inside Fish single quotes.
+			// The flag is fixed and the session ID is strictly validated above.
+			path := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(executable)
+			init := fmt.Sprintf("status job-control full; command '%s' %s %s; status job-control interactive", path, resumeFlags[state.Agent], state.Session)
+			return append(command, shell, "-i", "-C", init), dir
+		}
+	}
 	return append(command, executable, resumeFlags[state.Agent], state.Session), dir
 }
 

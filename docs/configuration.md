@@ -68,6 +68,11 @@ available session ID. It omits prompts, shell commands, transcripts and
 scrollback. Shell history remains in the shell's own history file.
 
 The configured terminal starts in the saved directory through systemd.
+When `$SHELL` points to Fish, supported terminals run the agent through
+interactive Fish after its startup files load. This applies shell-provided
+colors and leaves a prompt in the saved directory when the agent exits.
+Other shells retain direct agent launch.
+
 The rule should launch a fresh terminal with no child command. Foot and
 Kitty accept the agent directly. Alacritty, Ghostty, XTerm and Konsole
 use `-e`, and WezTerm uses `start --`. Other commands receive only the

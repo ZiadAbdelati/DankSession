@@ -28,8 +28,9 @@ This fork can also [restore terminal directories and agent sessions](docs/config
 Two terminals in the same project may be working on different conversations.
 With `"terminal": true` on a launch rule, DankSession records the working
 directory and looks for a conversation ID tied to each foreground process.
-It can reopen an identified session without sending a prompt. Capture once
-after enabling the rule to save this metadata.
+It can reopen an identified session without sending a prompt. With Fish as your
+default shell, restored agents inherit your terminal theme and return to
+a shell prompt on exit. Capture once after enabling the rule to save this metadata.
 
 The fork builds on upstream's window matching, application relaunch, floating
 geometry, and scrolling size restoration. It covers regular workspaces, with

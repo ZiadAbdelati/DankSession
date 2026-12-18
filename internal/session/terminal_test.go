@@ -35,6 +35,7 @@ func TestAgentIdentity(t *testing.T) {
 func TestTerminalCommandsAndMatching(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
+	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("COPILOT_HOME", dir)
 	for agent := range resumeFlags {
 		if err := os.Symlink("/bin/true", filepath.Join(dir, agent)); err != nil {
@@ -89,5 +90,32 @@ func TestHookBoundToProcessLifetime(t *testing.T) {
 	p.start = "101"
 	if hookSession(p, "claude") != "" {
 		t.Fatal("stale PID matched")
+	}
+}
+
+func TestFishResume(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "agent's bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "fish"), filepath.Join(bin, "agy")} {
+		if err := os.Symlink("/bin/true", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shell := filepath.Join(dir, "fish")
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", bin)
+	app := Application{Command: []string{"foot"}, Terminal: true}
+	state := &Terminal{Directory: dir, Agent: "agy", Session: testSessionID}
+	cmd, cwd := terminalCommand(app, state)
+	want := []string{"foot", shell, "-i", "-C", "status job-control full; command '" + dir + "/agent\\'s bin/agy' --conversation " + testSessionID + "; status job-control interactive"}
+	if cwd != dir || !slices.Equal(cmd, want) {
+		t.Fatalf("got %q in %s", cmd, cwd)
+	}
+	state.Session += "; exit"
+	if cmd, _ := terminalCommand(app, state); !slices.Equal(cmd, app.Command) {
+		t.Fatal("invalid ID reached Fish")
 	}
 }
