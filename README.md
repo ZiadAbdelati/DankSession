@@ -39,7 +39,13 @@ information is limited to a centered-column hint.
 When a window fails to reopen, restore lists its slot in `missingSlots`.
 On scrolling workspaces with one window per column and native order data,
 restore still sorts the matched windows in place. Extra windows keep their
-column positions. Incomplete layouts with stacks or unavailable column data
+column positions. For example, if you run `danksession restore --previous`
+from a new tiled terminal in column zero, that terminal stays there. The
+first saved window goes immediately after it and becomes leftmost when you
+close the launcher. Earlier builds skipped ordering the whole workspace
+whenever that extra terminal was present.
+
+Incomplete layouts with stacks or unavailable column data
 report `skip-order` to avoid breaking up a stack.
 
 Browser tabs belong to the browser session. DankSession can launch Chrome

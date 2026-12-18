@@ -127,3 +127,54 @@ func TestPartialColumnMoves(t *testing.T) {
 		t.Fatal("unsafe swap across stack")
 	}
 }
+
+// A terminal running "restore --previous" may be open in addition to
+// every saved window. Chrome can map last even when launched first.
+func TestRestoreChromeLastWithExtraLauncherAndNoMissingWindows(t *testing.T) {
+	m, f := savedManager(t)
+	tile := func(class string, column int) hyprland.Window {
+		row := 0
+		return hyprland.Window{
+			Address: "0x" + class, Class: class, InitialClass: class,
+			Workspace: hyprland.WorkspaceRef{ID: 5, Name: "5"}, Monitor: 1,
+			Mapped: true, ColumnIndex: &column, RowIndex: &row, ColumnWidth: 0.333,
+		}
+	}
+	f.desktop.Windows = []hyprland.Window{
+		tile("google-chrome", 0), tile("term1", 1), tile("term2", 2), tile("term3", 3), tile("Paseo", 4),
+	}
+	if _, err := m.Capture(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.desktop.Windows = []hyprland.Window{
+		tile("launcher", 0), tile("term1", 1), tile("term2", 2), tile("term3", 3), tile("Paseo", 4), tile("google-chrome", 5),
+	}
+	f.desktop.ActiveWindow = f.desktop.Windows[0]
+	result, err := m.Restore(context.Background(), false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Matched != 5 || result.Missing != 0 {
+		t.Fatalf("unexpected matches: %+v", result)
+	}
+	var focused string
+	swaps := 0
+	for _, call := range f.dispatches {
+		switch call[0] {
+		case "focuswindow":
+			focused = call[1]
+		case "movetoworkspacesilent":
+			t.Fatalf("unexpected staging: %v", call)
+		case "layoutmsg":
+			if call[1] == "swapcol l" {
+				if focused != "address:0xgoogle-chrome" {
+					t.Fatalf("swapped %s", focused)
+				}
+				swaps++
+			}
+		}
+	}
+	if swaps != 4 {
+		t.Fatalf("expected Chrome to move from column 5 to 1, got %d swaps", swaps)
+	}
+}
