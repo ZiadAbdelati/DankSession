@@ -37,6 +37,11 @@ geometry, and scrolling size restoration. It covers regular workspaces, with
 tiled window sizes supported on the scrolling layout. Saved viewport
 information is limited to a centered-column hint.
 
+As applications open, restore moves each application's windows to their
+workspaces once its saved windows have matched. Slower applications can
+continue starting until the timeout. Final column ordering and sizing run
+after that wait.
+
 When a window fails to reopen, restore lists its slot in `missingSlots`.
 On scrolling workspaces with one window per column and native order data,
 restore still sorts the matched windows in place. Extra windows keep their
@@ -49,9 +54,12 @@ whenever that extra terminal was present.
 Incomplete layouts with stacks or unavailable column data
 report `skip-order` to avoid breaking up a stack.
 
-Browser tabs belong to the browser session. DankSession can launch Chrome
-with `--restore-last-session`, but it does not record URLs or control which
-tabs Chrome reopens.
+Chrome manages its own tabs. For automatic recovery after an unclean exit,
+a Chrome launch rule can use
+`["google-chrome-stable", "--restore-last-session", "--hide-crash-restore-bubble"]`.
+This skips Chrome's crash recovery prompt, so a tab that caused a crash
+could reopen. The flags apply when starting a fresh browser process.
+DankSession does not record URLs.
 
 ![DankSession showing saved windows, workspaces, and restore actions](assets/screenshot.png)
 

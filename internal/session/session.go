@@ -546,6 +546,33 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		}
 	}
 
+	// Move ready applications while slower ones are still starting. Wait
+	// for siblings of an incomplete application to avoid changing the
+	// workspace scores used to distinguish multiple similar windows.
+	moveReady := func(pending []Window) error {
+		waiting := make(map[string]bool)
+		for _, w := range pending {
+			waiting[w.Application] = true
+		}
+		for _, saved := range snapshot.Windows {
+			current, ok := matches[saved.Slot]
+			if !ok || waiting[saved.Application] {
+				continue
+			}
+			if current.Workspace.ID != saved.Workspace.ID {
+				detail := fmt.Sprintf("workspace %d -> %d", current.Workspace.ID, saved.Workspace.ID)
+				result.Operations = append(result.Operations, Operation{Kind: "move-workspace", Slot: saved.Slot, Detail: detail})
+				if !dryRun {
+					arg := fmt.Sprintf("%s,address:%s", workspaceSelector(saved.Workspace), current.Address)
+					if err := m.Compositor.Dispatch(ctx, "movetoworkspacesilent", arg); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	}
+
 	if !dryRun && len(launched) > 0 {
 		deadline := time.Now().Add(time.Duration(cfg.RestoreTimeout) * time.Second)
 		for time.Now().Before(deadline) {
@@ -559,12 +586,18 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 				return result, err
 			}
 			matches, missing = matchWindows(snapshot.Windows, desktop.Windows, cfg)
-			if len(missing) == 0 {
+			if len(missing) == 0 || !time.Now().Before(deadline) {
 				break
+			}
+			if err := moveReady(missing); err != nil {
+				return result, err
 			}
 		}
 		result.Matched = len(matches)
 		result.Missing = len(missing)
+	}
+	if err := moveReady(nil); err != nil {
+		return result, err
 	}
 	for _, saved := range missing {
 		result.MissingSlots = append(result.MissingSlots, saved.Slot)
@@ -574,16 +607,6 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		current, ok := matches[saved.Slot]
 		if !ok {
 			continue
-		}
-		if current.Workspace.ID != saved.Workspace.ID {
-			detail := fmt.Sprintf("workspace %d -> %d", current.Workspace.ID, saved.Workspace.ID)
-			result.Operations = append(result.Operations, Operation{Kind: "move-workspace", Slot: saved.Slot, Detail: detail})
-			if !dryRun {
-				arg := fmt.Sprintf("%s,address:%s", workspaceSelector(saved.Workspace), current.Address)
-				if err := m.Compositor.Dispatch(ctx, "movetoworkspacesilent", arg); err != nil {
-					return result, err
-				}
-			}
 		}
 		if saved.Floating != current.Floating {
 			dispatcher := "setfloating"
