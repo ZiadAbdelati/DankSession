@@ -2,8 +2,7 @@
 
 ## Application rules
 
-DankSession never derives launch commands from `/proc` or saved process
-command lines. Applications must opt into relaunching through
+DankSession uses configured launch commands. Applications opt into relaunching through
 `~/.config/danksession/config.json`:
 
 ```json
@@ -48,6 +47,55 @@ DMS or the capture daemon does not terminate them. This requires `systemd-run`
 (systemd 254 or newer); the Nix package supplies it. Launch arguments are
 passed literally, and only explicitly configured application commands are
 started. See [ADR-003](adr/ADR-003-explicit-launch-rules.md).
+
+## Terminal sessions
+
+Add a rule like this to the `applications` array and run `danksession capture`.
+
+```json
+{
+  "id": "foot",
+  "command": ["foot"],
+  "match": {"initialClass": "^foot$"},
+  "terminal": true
+}
+```
+
+This enables one launch per missing window. On Linux, DankSession follows
+the terminal PID to its shell and foreground process group via `/proc`.
+The private snapshot includes the directory, recognized agent name and
+available session ID. It omits prompts, shell commands, transcripts and
+scrollback. Shell history remains in the shell's own history file.
+
+The configured terminal starts in the saved directory through systemd.
+The rule should launch a fresh terminal with no child command. Foot and
+Kitty accept the agent directly. Alacritty, Ghostty, XTerm and Konsole
+use `-e`, and WezTerm uses `start --`. Other commands receive only the
+directory. Shared terminal servers, tabs, remote shells and multiplexers
+can prevent a unique window-to-shell mapping. Use a single shell per
+terminal process for reliable capture.
+
+| Agent | How DankSession identifies a conversation |
+|---|---|
+| OMP | Open session JSONL file or explicit resume UUID |
+| AGY | Active presence lock or explicit conversation UUID |
+| GitHub Copilot CLI | Active session hold file, including under the npm launcher. Empty sessions without saved events reopen as shells. |
+| OpenCode | Explicit `opencode --session ses_…` or `-s` argument. The shared service does not identify the active tab. Switching tabs can leave the launch ID stale. |
+| Codex, Claude Code, Gemini CLI | Experimental. SessionStart hook, recognizable open session file or explicit resume UUID |
+
+For a CLI with a SessionStart command hook that passes JSON containing
+`session_id` on standard input, set its command to `danksession session-hook codex`,
+`danksession session-hook claude` or `danksession session-hook gemini`.
+The hook records the agent PID and process start time in the runtime
+directory so concurrent sessions in the same project stay distinct.
+
+The launcher uses fixed resume arguments and validates the ID. It never
+replays arbitrary command lines, permission flags or unfinished requests.
+Without a usable ID or installed agent, it opens a shell. If the directory
+has disappeared it uses the terminal's default directory. Agents can still
+reject expired or deleted conversations. Use `danksession restore --previous
+--dry-run` after login to see the planned launches. `--no-launch` only
+repositions matching terminals.
 
 ## State files
 

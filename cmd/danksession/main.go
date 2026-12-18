@@ -52,6 +52,17 @@ func run(args []string) error {
 	defer cancel()
 
 	switch args[0] {
+	case "session-hook":
+		if len(args) != 2 {
+			return errors.New("expected session-hook AGENT")
+		}
+		var event struct {
+			ID string `json:"session_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&event); err != nil {
+			return err
+		}
+		return session.RegisterSession(args[1], event.ID)
 	case "capture", "save":
 		snapshot, err := manager.Capture(ctx)
 		if err != nil {
@@ -339,6 +350,7 @@ func help() string {
 
 Usage:
   danksession capture
+  danksession session-hook AGENT
   danksession restore [--previous] [--dry-run] [--no-launch]
   danksession status
   danksession configure [options]

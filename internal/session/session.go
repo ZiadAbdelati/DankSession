@@ -30,6 +30,7 @@ type Match struct {
 }
 
 type Application struct {
+	Terminal        bool     `json:"terminal,omitempty"`
 	LaunchPerWindow bool     `json:"launchPerWindow,omitempty"`
 	ID              string   `json:"id"`
 	Command         []string `json:"command"`
@@ -58,6 +59,7 @@ type Layout struct {
 }
 
 type Window struct {
+	Terminal         *Terminal             `json:"terminal,omitempty"`
 	Slot             string                `json:"slot"`
 	Application      string                `json:"application,omitempty"`
 	Class            string                `json:"class"`
@@ -89,6 +91,7 @@ type Snapshot struct {
 }
 
 type Operation struct {
+	Directory   string `json:"cwd,omitempty"`
 	Kind        string `json:"kind"`
 	Slot        string `json:"slot,omitempty"`
 	Application string `json:"application,omitempty"`
@@ -329,6 +332,9 @@ func BuildSnapshot(desktop hyprland.Desktop, cfg Config, now time.Time) Snapshot
 				Size:             window.Size,
 				Focused:          window.Address != "" && window.Address == desktop.ActiveWindow.Address,
 			}
+			if app, ok := configuredApplication(item.app, cfg.Applications); ok && app.Terminal {
+				saved.Terminal = detectTerminal(window.PID)
+			}
 			if cfg.CaptureTitles {
 				saved.Title = window.Title
 				saved.InitialTitle = window.InitialTitle
@@ -520,17 +526,18 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 	if !noLaunch {
 		for _, saved := range missing {
 			app, ok := configuredApplication(saved.Application, cfg.Applications)
-			if !ok || (launched[app.ID] && !app.LaunchPerWindow) {
+			if !ok || (launched[app.ID] && !app.LaunchPerWindow && !app.Terminal) {
 				continue
 			}
 			if excludedLiveMatch(saved, desktop.Windows, cfg) {
 				result.Operations = append(result.Operations, Operation{Kind: "skip-launch", Slot: saved.Slot, Application: app.ID, Detail: "a matching open window is excluded"})
 				continue
 			}
-			result.Operations = append(result.Operations, Operation{Kind: "launch", Application: app.ID, Detail: strings.Join(app.Command, " ")})
+			command, directory := terminalCommand(app, saved.Terminal)
+			result.Operations = append(result.Operations, Operation{Kind: "launch", Application: app.ID, Slot: saved.Slot, Detail: strings.Join(command, " "), Directory: directory})
 			launched[app.ID] = true
 			if !dryRun {
-				if err := launch(ctx, app.Command); err != nil {
+				if err := launchIn(ctx, command, directory); err != nil {
 					return result, fmt.Errorf("launch %s: %w", app.ID, err)
 				}
 				result.Launched++
@@ -929,6 +936,7 @@ func (m *Manager) restoreNativeScrollingOrder(ctx context.Context, saved []Windo
 }
 
 func matchWindows(saved []Window, current []hyprland.Window, cfg Config) (map[string]hyprland.Window, []Window) {
+	terminals := map[int]*Terminal{}
 	matches := map[string]hyprland.Window{}
 	used := map[string]bool{}
 	var missing []Window
@@ -939,6 +947,18 @@ func matchWindows(saved []Window, current []hyprland.Window, cfg Config) (map[st
 				continue
 			}
 			score := matchScore(slot, candidate, cfg)
+			if score >= 50 && slot.Terminal != nil {
+				if app, ok := configuredApplication(slot.Application, cfg.Applications); ok && app.Terminal {
+					live, seen := terminals[candidate.PID]
+					if !seen {
+						live = detectTerminal(candidate.PID)
+						terminals[candidate.PID] = live
+					}
+					if !terminalMatches(app, slot.Terminal, live) {
+						continue
+					}
+				}
+			}
 			if score > bestScore {
 				bestIndex, bestScore = i, score
 			}
@@ -1075,11 +1095,18 @@ func writeJSONAtomic(path string, value any) error {
 }
 
 func launch(ctx context.Context, command []string) error {
+	return launchIn(ctx, command, "")
+}
+
+func launchIn(ctx context.Context, command []string, directory string) error {
 	executable, err := exec.LookPath(command[0])
 	if err != nil {
 		return err
 	}
 	args := []string{"--user", "--collect", "--quiet", "--service-type=exec", "--expand-environment=no"}
+	if directory != "" {
+		args = append(args, "--working-directory="+directory)
+	}
 	// Inherit values by name so environment secrets do not appear in argv.
 	// Each application gets its own cgroup, independent of DMS and this daemon.
 	for _, entry := range os.Environ() {

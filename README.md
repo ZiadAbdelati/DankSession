@@ -24,6 +24,13 @@ If you used upstream DankSession, capture a new snapshot from your arranged
 desktop to record native scrolling order for right-to-left workspaces. The
 fork can still read existing snapshots.
 
+This fork can also [restore terminal directories and agent sessions](docs/configuration.md#terminal-sessions).
+Two terminals in the same project may be working on different conversations.
+With `"terminal": true` on a launch rule, DankSession records the working
+directory and looks for a conversation ID tied to each foreground process.
+It can reopen an identified session without sending a prompt. Capture once
+after enabling the rule to save this metadata.
+
 The fork builds on upstream's window matching, application relaunch, floating
 geometry, and scrolling size restoration. It covers regular workspaces, with
 tiled window sizes supported on the scrolling layout. Saved viewport
@@ -42,9 +49,9 @@ windows can prevent a workspace's columns and stacks from being rebuilt.
   their own systemd user services; already-running windows are placed back.
 - **Scrolling-layout aware.** Native column widths and stacked window order
   are captured from Hyprland. Stacked heights are restored with tiled resize.
-- **Explicit and private.** Only applications you list can be relaunched,
-  launch commands are never derived from running processes, and snapshots
-  stay in local state with owner-only permissions.
+- **Explicit and private.** Launch rules select apps and opt terminals into
+  supported agent resume commands. Snapshots stay in local state with
+  owner-only permissions.
 
 Automatic saving is on by default; automatic restoration is opt-in.
 Applications remain responsible for restoring their own documents and tabs.
