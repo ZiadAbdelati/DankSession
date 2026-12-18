@@ -101,3 +101,29 @@ func TestRestoreNativeScrollingOrderAfterRTLPrepending(t *testing.T) {
 		t.Fatalf("got dispatches %v, want %v", compositor.dispatches, want)
 	}
 }
+
+func TestPartialColumnMoves(t *testing.T) {
+	ws := hyprland.WorkspaceRef{ID: 1}
+	var saved []Window
+	for i, slot := range []string{"chrome", "terminal", "missing", "paseo"} {
+		saved = append(saved, Window{Slot: slot, Workspace: ws, Layout: &Layout{Column: i, NativeOrder: true}})
+	}
+	var live []hyprland.Window
+	matches := map[string]hyprland.Window{}
+	for i, slot := range []string{"terminal", "extra", "paseo", "chrome"} {
+		row := 0
+		w := hyprland.Window{Address: slot, Workspace: ws, Mapped: true, ColumnIndex: &i, RowIndex: &row}
+		live = append(live, w)
+		if slot != "extra" {
+			matches[slot] = w
+		}
+	}
+	want := []columnMove{{"chrome", "l", 1}, {"chrome", "l", 2}, {"terminal", "r", 1}}
+	if got, ok := partialColumnMoves(saved, live, matches); !ok || !slices.Equal(got, want) {
+		t.Fatalf("moves %v, safe %v", got, ok)
+	}
+	*live[1].RowIndex = 1
+	if _, ok := partialColumnMoves(saved, live, matches); ok {
+		t.Fatal("unsafe swap across stack")
+	}
+}

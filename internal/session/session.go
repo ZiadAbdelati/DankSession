@@ -99,11 +99,12 @@ type Operation struct {
 }
 
 type RestoreResult struct {
-	DryRun     bool        `json:"dryRun"`
-	Matched    int         `json:"matched"`
-	Missing    int         `json:"missing"`
-	Launched   int         `json:"launched"`
-	Operations []Operation `json:"operations"`
+	DryRun       bool        `json:"dryRun"`
+	Matched      int         `json:"matched"`
+	Missing      int         `json:"missing"`
+	MissingSlots []string    `json:"missingSlots,omitempty"`
+	Launched     int         `json:"launched"`
+	Operations   []Operation `json:"operations"`
 }
 
 type Status struct {
@@ -565,6 +566,9 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		result.Matched = len(matches)
 		result.Missing = len(missing)
 	}
+	for _, saved := range missing {
+		result.MissingSlots = append(result.MissingSlots, saved.Slot)
+	}
 
 	for _, saved := range snapshot.Windows {
 		current, ok := matches[saved.Slot]
@@ -690,8 +694,7 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 				break
 			}
 		}
-		// Rebuilding a workspace containing unsaved tiled windows also changes
-		// those windows' columns. Leave that topology alone.
+		// Only stage windows when every tiled window is accounted for.
 		for _, current := range layoutDesktop.Windows {
 			if current.Workspace.ID != workspaceID || !current.Mapped || current.Floating {
 				continue
@@ -706,7 +709,28 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 				complete = false
 			}
 		}
-		if !complete || !needsTopologyRestore(savedWindows) {
+		if !complete {
+			moves, ok := partialColumnMoves(savedWindows, layoutDesktop.Windows, matches)
+			if !ok {
+				result.Operations = append(result.Operations, Operation{Kind: "skip-order", Detail: fmt.Sprintf("workspace %d has incomplete matches and no safe single-column order", workspaceID)})
+			}
+			for _, move := range moves {
+				result.Operations = append(result.Operations, Operation{Kind: "swap-column", Slot: move.slot, Detail: fmt.Sprintf("%s %d", move.direction, move.count)})
+				if dryRun {
+					continue
+				}
+				if err := m.Compositor.Dispatch(ctx, "focuswindow", "address:"+matches[move.slot].Address); err != nil {
+					return result, err
+				}
+				for range move.count {
+					if err := m.Compositor.Dispatch(ctx, "layoutmsg", "swapcol "+move.direction); err != nil {
+						return result, err
+					}
+				}
+			}
+			continue
+		}
+		if !needsTopologyRestore(savedWindows) {
 			continue
 		}
 		nativeOrder := true
@@ -858,6 +882,67 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		break
 	}
 	return result, nil
+}
+
+type columnMove struct {
+	slot, direction string
+	count           int
+}
+
+// Exchange adjacent matched columns in native order. Across a gap, move the
+// displaced column back over the intervening windows so their indices stay
+// unchanged. Never focus an unmatched window or split a stack.
+func partialColumnMoves(saved []Window, current []hyprland.Window, matches map[string]hyprland.Window) ([]columnMove, bool) {
+	workspace := saved[0].Workspace.ID
+	byAddress := map[string]Window{}
+	for _, w := range saved {
+		if live, ok := matches[w.Slot]; ok {
+			if !w.Layout.NativeOrder || w.Layout.Row != 0 {
+				return nil, false
+			}
+			byAddress[live.Address] = w
+		}
+	}
+	columns := make(map[int]Window)
+	for _, live := range current {
+		if live.Workspace.ID != workspace || !live.Mapped || live.Floating {
+			continue
+		}
+		if live.ColumnIndex == nil || live.RowIndex == nil || *live.RowIndex != 0 {
+			return nil, false
+		}
+		if _, exists := columns[*live.ColumnIndex]; exists {
+			return nil, false
+		}
+		columns[*live.ColumnIndex] = byAddress[live.Address]
+	}
+	var positions []int
+	var ordered []Window
+	for i := range len(columns) {
+		w, ok := columns[i]
+		if !ok {
+			return nil, false
+		}
+		if w.Layout != nil {
+			positions = append(positions, i)
+			ordered = append(ordered, w)
+		}
+	}
+	if len(ordered) != len(byAddress) {
+		return nil, false
+	}
+	var moves []columnMove
+	for i := 1; i < len(ordered); i++ {
+		for j := i; j > 0 && ordered[j].Layout.Column < ordered[j-1].Layout.Column; j-- {
+			distance := positions[j] - positions[j-1]
+			moves = append(moves, columnMove{ordered[j].Slot, "l", distance})
+			if distance > 1 {
+				moves = append(moves, columnMove{ordered[j-1].Slot, "r", distance - 1})
+			}
+			ordered[j-1], ordered[j] = ordered[j], ordered[j-1]
+		}
+	}
+	return moves, true
 }
 
 func needsTopologyRestore(windows []Window) bool {

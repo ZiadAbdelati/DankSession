@@ -34,8 +34,17 @@ after enabling the rule to save this metadata.
 The fork builds on upstream's window matching, application relaunch, floating
 geometry, and scrolling size restoration. It covers regular workspaces, with
 tiled window sizes supported on the scrolling layout. Saved viewport
-information is limited to a centered-column hint. Missing or excluded tiled
-windows can prevent a workspace's columns and stacks from being rebuilt.
+information is limited to a centered-column hint.
+
+When a window fails to reopen, restore lists its slot in `missingSlots`.
+On scrolling workspaces with one window per column and native order data,
+restore still sorts the matched windows in place. Extra windows keep their
+column positions. Incomplete layouts with stacks or unavailable column data
+report `skip-order` to avoid breaking up a stack.
+
+Browser tabs belong to the browser session. DankSession can launch Chrome
+with `--restore-last-session`, but it does not record URLs or control which
+tabs Chrome reopens.
 
 ![DankSession showing saved windows, workspaces, and restore actions](assets/screenshot.png)
 
