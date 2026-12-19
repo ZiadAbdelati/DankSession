@@ -137,6 +137,7 @@ type Compositor interface {
 }
 
 type Manager struct {
+	Background bool
 	Compositor Compositor
 	StatePath  string
 	ConfigPath string
@@ -513,7 +514,7 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 				restoreErr = errors.Join(restoreErr, fmt.Errorf("recover staged window %s: %w", saved.Slot, err))
 			}
 		}
-		if desktop.ActiveWindow.Address != "" {
+		if !m.Background && desktop.ActiveWindow.Address != "" {
 			if err := m.Compositor.Dispatch(cleanupCtx, "focuswindow", "address:"+desktop.ActiveWindow.Address); err != nil {
 				restoreErr = errors.Join(restoreErr, err)
 			}
@@ -538,7 +539,12 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 			result.Operations = append(result.Operations, Operation{Kind: "launch", Application: app.ID, Slot: saved.Slot, Detail: strings.Join(command, " "), Directory: directory})
 			launched[app.ID] = true
 			if !dryRun {
-				if err := launchIn(ctx, command, directory); err != nil {
+				if m.Background {
+					err = m.launchBackground(ctx, saved, command, directory)
+				} else {
+					err = launchIn(ctx, command, directory)
+				}
+				if err != nil {
 					return result, fmt.Errorf("launch %s: %w", app.ID, err)
 				}
 				result.Launched++
@@ -678,6 +684,15 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 	sort.Ints(workspaceMonitorIDs)
 	for _, workspaceID := range workspaceMonitorIDs {
 		monitor := workspaceMonitor[workspaceID]
+		if m.Background {
+			if slices.ContainsFunc(desktop.Workspaces, func(ws hyprland.Workspace) bool { return ws.ID == workspaceID && ws.Monitor == monitor }) {
+				continue
+			}
+			if slices.ContainsFunc(desktop.Monitors, func(mon hyprland.Monitor) bool { return mon.ActiveWorkspace.ID == workspaceID }) {
+				result.Operations = append(result.Operations, Operation{Kind: "skip-monitor", Detail: fmt.Sprintf("workspace %d is visible", workspaceID)})
+				continue
+			}
+		}
 		result.Operations = append(result.Operations, Operation{Kind: "workspace-monitor", Detail: fmt.Sprintf("%d -> %s", workspaceID, monitor)})
 		if !dryRun {
 			if err := m.Compositor.Dispatch(ctx, "moveworkspacetomonitor", fmt.Sprintf("%s %s", workspaceSelector(workspaceRefs[workspaceID]), monitor)); err != nil {
@@ -708,6 +723,14 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		workspaceIDs = append(workspaceIDs, workspaceID)
 	}
 	sort.Ints(workspaceIDs)
+	if m.Background {
+		for _, id := range workspaceIDs {
+			if err := m.backgroundColumns(ctx, workspaceWindows[id], layoutDesktop.Windows, matches, &result); err != nil {
+				return result, err
+			}
+		}
+		return result, nil
+	}
 	for _, workspaceID := range workspaceIDs {
 		savedWindows := workspaceWindows[workspaceID]
 		complete := true
@@ -916,42 +939,8 @@ type columnMove struct {
 // displaced column back over the intervening windows so their indices stay
 // unchanged. Never focus an unmatched window or split a stack.
 func partialColumnMoves(saved []Window, current []hyprland.Window, matches map[string]hyprland.Window) ([]columnMove, bool) {
-	workspace := saved[0].Workspace.ID
-	byAddress := map[string]Window{}
-	for _, w := range saved {
-		if live, ok := matches[w.Slot]; ok {
-			if !w.Layout.NativeOrder || w.Layout.Row != 0 {
-				return nil, false
-			}
-			byAddress[live.Address] = w
-		}
-	}
-	columns := make(map[int]Window)
-	for _, live := range current {
-		if live.Workspace.ID != workspace || !live.Mapped || live.Floating {
-			continue
-		}
-		if live.ColumnIndex == nil || live.RowIndex == nil || *live.RowIndex != 0 {
-			return nil, false
-		}
-		if _, exists := columns[*live.ColumnIndex]; exists {
-			return nil, false
-		}
-		columns[*live.ColumnIndex] = byAddress[live.Address]
-	}
-	var positions []int
-	var ordered []Window
-	for i := range len(columns) {
-		w, ok := columns[i]
-		if !ok {
-			return nil, false
-		}
-		if w.Layout != nil {
-			positions = append(positions, i)
-			ordered = append(ordered, w)
-		}
-	}
-	if len(ordered) != len(byAddress) {
+	ordered, positions, ok := matchedColumns(saved, current, matches)
+	if !ok {
 		return nil, false
 	}
 	var moves []columnMove
@@ -1270,4 +1259,46 @@ func workspaceSelector(workspace hyprland.WorkspaceRef) string {
 		return "name:" + workspace.Name
 	}
 	return strconv.Itoa(workspace.ID)
+}
+
+func matchedColumns(saved []Window, current []hyprland.Window, matches map[string]hyprland.Window) ([]Window, []int, bool) {
+	workspace := saved[0].Workspace.ID
+	byAddress := map[string]Window{}
+	for _, w := range saved {
+		if live, ok := matches[w.Slot]; ok {
+			if !w.Layout.NativeOrder || w.Layout.Row != 0 {
+				return nil, nil, false
+			}
+			byAddress[live.Address] = w
+		}
+	}
+	columns := make(map[int]Window)
+	for _, live := range current {
+		if live.Workspace.ID != workspace || !live.Mapped || live.Floating {
+			continue
+		}
+		if live.ColumnIndex == nil || live.RowIndex == nil || *live.RowIndex != 0 {
+			return nil, nil, false
+		}
+		if _, exists := columns[*live.ColumnIndex]; exists {
+			return nil, nil, false
+		}
+		columns[*live.ColumnIndex] = byAddress[live.Address]
+	}
+	var positions []int
+	var ordered []Window
+	for i := range len(columns) {
+		w, ok := columns[i]
+		if !ok {
+			return nil, nil, false
+		}
+		if w.Layout != nil {
+			positions = append(positions, i)
+			ordered = append(ordered, w)
+		}
+	}
+	if len(ordered) != len(byAddress) {
+		return nil, nil, false
+	}
+	return ordered, positions, true
 }

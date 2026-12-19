@@ -83,6 +83,7 @@ type Desktop struct {
 }
 
 type Workspace struct {
+	Monitor     string `json:"monitor"`
 	ID          int    `json:"id"`
 	TiledLayout string `json:"tiledLayout"`
 }
@@ -249,6 +250,14 @@ func dispatchExpression(dispatcher, argument string) (string, error) {
 	}
 
 	switch dispatcher {
+	case "launch-background":
+		return fmt.Sprintf("hl.dsp.exec_cmd(%s)", strconv.Quote(argument)), nil
+	case "swap-windows":
+		left, right, ok := strings.Cut(argument, ",")
+		if !ok || left == "" || right == "" {
+			return "", fmt.Errorf("invalid window pair")
+		}
+		return fmt.Sprintf("hl.dsp.window.swap({ window = %s, target = %s })", window(left), window(right)), nil
 	case "focuswindow":
 		if argument == "" {
 			return "", errors.New("focus window requires a selector")

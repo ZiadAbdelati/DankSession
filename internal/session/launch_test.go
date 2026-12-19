@@ -108,3 +108,17 @@ func TestReadyWindowMovesBeforeLaunchTimeout(t *testing.T) {
 		t.Fatalf("expected early move while mail pending, got %v, %v", err, f.dispatches)
 	}
 }
+
+func TestBackgroundExecRuleQuotesArguments(t *testing.T) {
+	f := &fakeCompositor{}
+	m := Manager{Compositor: f, Background: true}
+	w := Window{Layout: &Layout{Name: "scrolling", ColumnWidth: 0.33}}
+	w.Workspace.ID = 6
+	if err := m.launchBackground(context.Background(), w, []string{"/bin/true", "a'b; $HOME"}, "/tmp/a b"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := f.dispatches[0]
+	if cmd[0] != "launch-background" || !strings.HasPrefix(cmd[1], "[no_initial_focus 1; workspace 6 silent; scrolling_width 0.3300000]") || !strings.HasSuffix(cmd[1], `'--working-directory=/tmp/a b' '--' '/bin/true' 'a'\''b; $HOME'`) {
+		t.Fatal(cmd)
+	}
+}

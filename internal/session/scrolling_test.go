@@ -178,3 +178,37 @@ func TestRestoreChromeLastWithExtraLauncherAndNoMissingWindows(t *testing.T) {
 		t.Fatalf("expected Chrome to move from column 5 to 1, got %d swaps", swaps)
 	}
 }
+
+func TestBackgroundRestoreUsesAddressedSwapsWithoutFocus(t *testing.T) {
+	m, f := savedManager(t)
+	m.Background = true
+	ws := f.desktop.Windows[0].Workspace
+	f.desktop.Workspaces[0].Monitor = "DP-1"
+	for i := range f.desktop.Windows {
+		row := 0
+		w := &f.desktop.Windows[i]
+		w.ColumnIndex = &i
+		w.RowIndex = &row
+	}
+	if _, err := m.Capture(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.desktop.Windows[0].ColumnIndex, f.desktop.Windows[1].ColumnIndex = f.desktop.Windows[1].ColumnIndex, f.desktop.Windows[0].ColumnIndex
+	r, err := m.Restore(context.Background(), false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped := false
+	for _, call := range f.dispatches {
+		switch call[0] {
+		case "swap-windows":
+			swapped = true
+		case "resizewindowpixel":
+		default:
+			t.Fatalf("unexpected background command %v", call)
+		}
+	}
+	if !swapped || r.Matched != 2 {
+		t.Fatalf("workspace %d: %+v %v", ws.ID, r, f.dispatches)
+	}
+}

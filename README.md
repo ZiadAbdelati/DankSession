@@ -108,6 +108,27 @@ Configure [launch rules](docs/configuration.md#application-rules) for the
 apps you want to reopen. This fork also applies new rules to previously
 unconfigured windows and supports `"launchPerWindow": true` for terminals.
 
+### Background restore
+
+To keep working on the current workspace during recovery, run
+
+```sh
+danksession restore --previous --background
+```
+
+Hyprland launches apps in systemd user scopes with initial focus disabled
+and silent placement on numbered workspaces. DankSession uses targeted
+moves, swaps and pixel resizes without cycling focus, centering columns or
+returning to the previously active workspaces. The command still waits
+for apps to open. Add `--no-launch` to arrange only existing windows.
+
+Background mode handles native scrolling layouts with one window per
+column. It skips rebuilding stacks and relocating visible workspaces to
+other monitors. Hyprland may clamp offscreen widths. Windows opening on
+a visible workspace can still shift its contents, and apps that reuse
+an existing process may request focus independently. Use regular restore
+for stacks, exact column fractions and saved focus.
+
 ### Command line
 
 Build from the fork with Go 1.24 or newer.
