@@ -212,3 +212,63 @@ func TestBackgroundRestoreUsesAddressedSwapsWithoutFocus(t *testing.T) {
 		t.Fatalf("workspace %d: %+v %v", ws.ID, r, f.dispatches)
 	}
 }
+
+// The delayed window appears on the next desktop read after a resize.
+// A restore that waits for all launches before resizing will time out.
+type lateWindowCompositor struct {
+	*fakeCompositor
+	late  hyprland.Window
+	reads int
+}
+
+func (c *lateWindowCompositor) Desktop(ctx context.Context) (hyprland.Desktop, error) {
+	c.reads++
+	if c.reads > 10 {
+		return hyprland.Desktop{}, context.DeadlineExceeded
+	}
+	return c.fakeCompositor.Desktop(ctx)
+}
+
+func (c *lateWindowCompositor) Dispatch(ctx context.Context, name, arg string) error {
+	if name == "resizewindowpixel" {
+		w := &c.desktop.Windows[0]
+		if w.Size[0] == 300 {
+			w.Size[0] = 260
+		} else {
+			w.Size[0] = 242
+			c.desktop.Windows = append(c.desktop.Windows, c.late)
+		}
+	}
+	return c.fakeCompositor.Dispatch(ctx, name, arg)
+}
+
+func TestBackgroundResizeConvergesBeforeLateLaunch(t *testing.T) {
+	m, f := savedManager(t)
+	m.Background = true
+	f.desktop.Workspaces[0].Monitor = "DP-1"
+	for i := range f.desktop.Windows {
+		row := 0
+		f.desktop.Windows[i].ColumnIndex = &i
+		f.desktop.Windows[i].RowIndex = &row
+	}
+	late := f.desktop.Windows[0]
+	late.Address, late.Class, late.InitialClass = "0x4", "late", "late"
+	col := 2
+	late.ColumnIndex = &col
+	f.desktop.Windows = append(f.desktop.Windows, late)
+	cfg := DefaultConfig()
+	cfg.Applications = []Application{{ID: "late", Match: Match{InitialClass: "^late$"}, Command: []string{"/bin/true"}}}
+	if err := m.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Capture(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.desktop.Windows = f.desktop.Windows[:2]
+	f.desktop.Windows[0].Size[0] = 300
+	m.Compositor = &lateWindowCompositor{fakeCompositor: f, late: late}
+	r, err := m.Restore(context.Background(), false, false)
+	if err != nil || r.Matched != 3 || len(f.dispatches) != 3 || f.dispatches[0][0] != "launch-background" || f.dispatches[1][0] != "resizewindowpixel" || f.dispatches[2][0] != "resizewindowpixel" {
+		t.Fatalf("restore %v, %+v, %v", err, r, f.dispatches)
+	}
+}

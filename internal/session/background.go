@@ -37,9 +37,12 @@ func (m *Manager) launchBackground(ctx context.Context, w Window, command []stri
 
 // Addressed swaps preserve unmatched slots. Column widths belong to the
 // destination columns, so resize after swapping, using the saved pixels.
-func (m *Manager) backgroundColumns(ctx context.Context, saved []Window, current []hyprland.Window, matches map[string]hyprland.Window, result *RestoreResult) error {
+func (m *Manager) backgroundColumns(ctx context.Context, saved []Window, current []hyprland.Window, matches map[string]hyprland.Window, result *RestoreResult, remaining map[string]int, retry bool) error {
 	order, positions, ok := matchedColumns(saved, current, matches)
 	if !ok {
+		if retry {
+			return nil
+		}
 		result.Operations = append(result.Operations, Operation{Kind: "skip-order", Detail: fmt.Sprintf("workspace %d needs stacks or lacks native column data", saved[0].Workspace.ID)})
 		return nil
 	}
@@ -59,6 +62,9 @@ func (m *Manager) backgroundColumns(ctx context.Context, saved []Window, current
 		if i == j {
 			continue
 		}
+		if retry {
+			return nil
+		} // The layout changed during the resize.
 		a, b := order[i].Slot, order[j].Slot
 		result.Operations = append(result.Operations, Operation{Kind: "swap-windows", Slot: a, Detail: b})
 		if !result.DryRun {
@@ -77,9 +83,14 @@ func (m *Manager) backgroundColumns(ctx context.Context, saved []Window, current
 				continue
 			}
 			win := matches[w.Slot]
-			if len(widths) < 2 || abs(widths[positions[i]]-w.Size[0]) <= 1 || w.Fullscreen != 0 || w.Size[0] <= 0 || w.Size[1] <= 0 {
+			delta := abs(widths[positions[i]] - w.Size[0])
+			if len(widths) < 2 || delta <= 1 || w.Fullscreen != 0 || w.Size[0] <= 0 || w.Size[1] <= 0 {
 				continue
 			}
+			if retry && delta >= remaining[w.Slot] {
+				continue
+			}
+			remaining[w.Slot] = delta
 			result.Operations = append(result.Operations, Operation{Kind: "column-pixels", Slot: w.Slot, Detail: fmt.Sprint(w.Size[0])})
 			if !result.DryRun {
 				if err := m.Compositor.Dispatch(ctx, "resizewindowpixel", fmt.Sprintf("exact %d %d,address:%s", w.Size[0], w.Size[1], win.Address)); err != nil {

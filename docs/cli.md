@@ -8,7 +8,8 @@ the widget calls.
 | `danksession capture` | Atomically save the current desktop |
 | `danksession status` | Print snapshot status as JSON |
 | `danksession restore --dry-run` | Preview matching, launches, and placement |
-| `danksession restore` | Restore configured applications and window placement |
+| `danksession restore` | Restore apps in the background without requesting focus or switching workspaces |
+| `danksession restore --background=false` | Enable foreground layout commands, stack reconstruction and saved focus. Can be combined with `--previous`. |
 | `danksession restore --previous` | Recover the prior Hyprland session. Combine with `--dry-run` to preview or `--no-launch` to place only running windows. |
 | `danksession configure` | Update backend preferences while retaining application rules |
 | `danksession exclusions list` | List exclusion rules and currently open application identifiers |

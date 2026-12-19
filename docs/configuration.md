@@ -119,7 +119,8 @@ running. See [ADR-004](adr/ADR-004-private-versioned-state.md).
 
 Restoration applies current exclusions to older snapshots, skips disconnected
 outputs, and uses scrolling layout commands only on scrolling workspaces.
-Named workspaces and scaled/rotated output widths are supported. A failed
+Background mode uses addressed swaps and pixel resizes as windows appear.
+Use `--background=false` for foreground restoration with staging. A failed
 staging operation attempts to return every staged window and restores the
 prior focus; recovery failures are reported.
 
@@ -128,7 +129,7 @@ prior focus; recovery failures are reported.
 Scrolling column widths are read directly from Hyprland's Lua layout state,
 including custom mouse-resized widths. Geometry-based width estimation remains
 a fallback when a window has no available layout state; centering is still
-inferred from visible geometry. Stacked row heights are restored through
+inferred from visible geometry. In foreground mode, stacked row heights are restored through
 Hyprland's tiled resize API, subject to application minimum sizes and
 available output space.
 

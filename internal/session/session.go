@@ -552,61 +552,95 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		}
 	}
 
-	// Move ready applications while slower ones are still starting. Wait
-	// for siblings of an incomplete application to avoid changing the
-	// workspace scores used to distinguish multiple similar windows.
-	moveReady := func(pending []Window) error {
-		waiting := make(map[string]bool)
-		for _, w := range pending {
-			waiting[w.Application] = true
+	// Only a submitted launch can justify waiting. An unconfigured or
+	// excluded slot must not keep an otherwise finished restore open.
+	start := time.Now()
+	deadline := start.Add(time.Duration(cfg.RestoreTimeout) * time.Second)
+	placed := map[string]string{}
+	for !dryRun && time.Now().Before(deadline) {
+		waiting := map[string]bool{}
+		for _, w := range missing {
+			if launched[w.Application] {
+				waiting[w.Application] = true
+			}
 		}
-		for _, saved := range snapshot.Windows {
-			current, ok := matches[saved.Slot]
-			if !ok || waiting[saved.Application] {
+		if len(waiting) == 0 {
+			break
+		}
+
+		// Moving one of several similar windows can change its match
+		// score. Already correctly placed siblings can resize safely.
+		ready := map[string]hyprland.Window{}
+		changed := map[int]bool{}
+		for _, w := range snapshot.Windows {
+			live, ok := matches[w.Slot]
+			if !ok || (waiting[w.Application] && live.Workspace.ID != w.Workspace.ID) {
+				delete(placed, w.Slot)
 				continue
 			}
-			if current.Workspace.ID != saved.Workspace.ID {
-				detail := fmt.Sprintf("workspace %d -> %d", current.Workspace.ID, saved.Workspace.ID)
-				result.Operations = append(result.Operations, Operation{Kind: "move-workspace", Slot: saved.Slot, Detail: detail})
-				if !dryRun {
-					arg := fmt.Sprintf("%s,address:%s", workspaceSelector(saved.Workspace), current.Address)
-					if err := m.Compositor.Dispatch(ctx, "movetoworkspacesilent", arg); err != nil {
-						return err
-					}
-				}
+			ready[w.Slot] = live
+			if placed[w.Slot] != live.Address {
+				placed[w.Slot] = live.Address
+				changed[w.Workspace.ID] = true
 			}
 		}
-		return nil
-	}
-
-	if !dryRun && len(launched) > 0 {
-		deadline := time.Now().Add(time.Duration(cfg.RestoreTimeout) * time.Second)
-		for time.Now().Before(deadline) {
-			select {
-			case <-ctx.Done():
-				return result, ctx.Err()
-			case <-time.After(250 * time.Millisecond):
+		if len(changed) > 0 {
+			// Recompute the affected workspace when a late window joins
+			// it. Don't keep resizing unrelated workspaces on each poll.
+			batch := Snapshot{}
+			for _, w := range snapshot.Windows {
+				if _, ok := ready[w.Slot]; ok && changed[w.Workspace.ID] {
+					batch.Windows = append(batch.Windows, w)
+				}
 			}
-			desktop, err = m.Compositor.Desktop(ctx)
+			result, err = m.applyLayout(ctx, batch, desktop, ready, result, staged, true)
 			if err != nil {
 				return result, err
 			}
-			matches, missing = matchWindows(snapshot.Windows, desktop.Windows, cfg)
-			if len(missing) == 0 || !time.Now().Before(deadline) {
-				break
-			}
-			if err := moveReady(missing); err != nil {
-				return result, err
-			}
 		}
-		result.Matched = len(matches)
-		result.Missing = len(missing)
+
+		interval := 100 * time.Millisecond
+		if time.Since(start) > 2*time.Second {
+			interval = 250 * time.Millisecond
+		}
+		select {
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-time.After(min(interval, time.Until(deadline))):
+		}
+		desktop, err = m.Compositor.Desktop(ctx)
+		if err != nil {
+			return result, err
+		}
+		matches, missing = matchWindows(snapshot.Windows, desktop.Windows, cfg)
 	}
-	if err := moveReady(nil); err != nil {
-		return result, err
-	}
+	result.Matched, result.Missing = len(matches), len(missing)
 	for _, saved := range missing {
 		result.MissingSlots = append(result.MissingSlots, saved.Slot)
+	}
+	return m.applyLayout(ctx, snapshot, desktop, matches, result, staged, false)
+}
+
+func (m *Manager) applyLayout(ctx context.Context, snapshot Snapshot, desktop hyprland.Desktop, matches map[string]hyprland.Window, result RestoreResult, staged map[string]Window, partial bool) (RestoreResult, error) {
+	dryRun := result.DryRun
+	for _, saved := range snapshot.Windows {
+		current, ok := matches[saved.Slot]
+		if !ok {
+			continue
+		}
+		if current.Workspace.ID != saved.Workspace.ID {
+			detail := fmt.Sprintf("workspace %d -> %d", current.Workspace.ID, saved.Workspace.ID)
+			result.Operations = append(result.Operations, Operation{Kind: "move-workspace", Slot: saved.Slot, Detail: detail})
+			if !dryRun {
+				arg := fmt.Sprintf("%s,address:%s", workspaceSelector(saved.Workspace), current.Address)
+				if err := m.Compositor.Dispatch(ctx, "movetoworkspacesilent", arg); err != nil {
+					return result, err
+				}
+			}
+		}
+	}
+	if partial && !m.Background {
+		return result, nil
 	}
 
 	for _, saved := range snapshot.Windows {
@@ -629,7 +663,7 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 			}
 			result.Operations[len(result.Operations)-1].Detail = detail
 		}
-		if saved.Floating {
+		if saved.Floating && (!m.Background || current.Workspace.ID != saved.Workspace.ID || !current.Floating || saved.At != current.At || saved.Size != current.Size) {
 			result.Operations = append(result.Operations, Operation{Kind: "geometry", Slot: saved.Slot, Detail: fmt.Sprintf("%dx%d at %d,%d", saved.Size[0], saved.Size[1], saved.At[0], saved.At[1])})
 			if !dryRun {
 				if err := m.Compositor.Dispatch(ctx, "resizewindowpixel", fmt.Sprintf("exact %d %d,address:%s", saved.Size[0], saved.Size[1], current.Address)); err != nil {
@@ -701,6 +735,7 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 		}
 	}
 
+	var err error
 	layoutDesktop := desktop
 	if !dryRun {
 		layoutDesktop, err = m.Compositor.Desktop(ctx)
@@ -724,9 +759,24 @@ func (m *Manager) RestoreFrom(ctx context.Context, path string, dryRun, noLaunch
 	}
 	sort.Ints(workspaceIDs)
 	if m.Background {
-		for _, id := range workspaceIDs {
-			if err := m.backgroundColumns(ctx, workspaceWindows[id], layoutDesktop.Windows, matches, &result); err != nil {
-				return result, err
+		// Hyprland sometimes applies only part of a requested pixel delta.
+		// Retry only improving widths, sharing one desktop read per pass.
+		remaining := map[string]int{}
+		for attempt := 0; attempt < 4; attempt++ {
+			if attempt > 0 {
+				layoutDesktop, err = m.Compositor.Desktop(ctx)
+				if err != nil {
+					return result, err
+				}
+			}
+			before := len(result.Operations)
+			for _, id := range workspaceIDs {
+				if err := m.backgroundColumns(ctx, workspaceWindows[id], layoutDesktop.Windows, matches, &result, remaining, attempt > 0); err != nil {
+					return result, err
+				}
+			}
+			if dryRun || len(remaining) == 0 || len(result.Operations) == before {
+				break
 			}
 		}
 		return result, nil

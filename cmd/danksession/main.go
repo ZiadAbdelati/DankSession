@@ -47,7 +47,7 @@ func run(args []string) error {
 	if value := os.Getenv("DANKSESSION_CONFIG"); value != "" {
 		configPath = value
 	}
-	manager := &session.Manager{Compositor: hyprland.NewClient(), StatePath: statePath, ConfigPath: configPath}
+	manager := &session.Manager{Background: true, Compositor: hyprland.NewClient(), StatePath: statePath, ConfigPath: configPath}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
@@ -81,7 +81,7 @@ func run(args []string) error {
 		flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 		dryRun := flags.Bool("dry-run", false, "print operations without changing the desktop")
 		noLaunch := flags.Bool("no-launch", false, "restore only applications that are already running")
-		flags.BoolVar(&manager.Background, "background", false, "restore without focusing windows or switching workspaces")
+		flags.BoolVar(&manager.Background, "background", manager.Background, "restore without focusing windows or switching workspaces")
 		previous := flags.Bool("previous", false, "restore the snapshot retained at Hyprland startup")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
@@ -352,7 +352,7 @@ func help() string {
 Usage:
   danksession capture
   danksession session-hook AGENT
-  danksession restore [--previous] [--background] [--dry-run] [--no-launch]
+  danksession restore [--previous] [--background=false] [--dry-run] [--no-launch]
   danksession status
   danksession configure [options]
   danksession exclusions list

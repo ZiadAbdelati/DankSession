@@ -16,8 +16,8 @@ and DP-2 scrolls left-to-right.
 
 Capture records Hyprland's native column order and the window order inside
 each column. Sorting by screen coordinates reversed the saved order on DP-1.
-Restore checks where Hyprland inserted each window, reorders columns using
-native layout commands, and rebuilds stacks in their saved order. The restore
+Restore checks where Hyprland inserted each window and reorders columns.
+The optional foreground mode also rebuilds stacks in their saved order. The restore
 uses the direction already configured on each workspace.
 
 If you used upstream DankSession, capture a new snapshot from your arranged
@@ -37,10 +37,12 @@ geometry, and scrolling size restoration. It covers regular workspaces, with
 tiled window sizes supported on the scrolling layout. Saved viewport
 information is limited to a centered-column hint.
 
-As applications open, restore moves each application's windows to their
-workspaces once its saved windows have matched. Slower applications can
-continue starting until the timeout. Final column ordering and sizing run
-after that wait.
+Background restore moves, orders and sizes ready windows while slower
+apps are starting. It checks again when new windows arrive and retries
+partial resizes while they are getting closer to the saved width. Similar
+windows from the same app may wait for their siblings before moving to
+avoid mixing them up. Missing apps without a submitted launch no longer
+keep the command waiting.
 
 When a window fails to reopen, restore lists its slot in `missingSlots`.
 On scrolling workspaces with one window per column and native order data,
@@ -110,11 +112,9 @@ unconfigured windows and supports `"launchPerWindow": true` for terminals.
 
 ### Background restore
 
-To keep working on the current workspace during recovery, run
-
-```sh
-danksession restore --previous --background
-```
+Background mode is the default for manual and automatic restore.
+Use `danksession restore --previous` after login. The existing
+`--background` flag still works.
 
 Hyprland launches apps in systemd user scopes with initial focus disabled
 and silent placement on numbered workspaces. DankSession uses targeted
@@ -126,8 +126,9 @@ Background mode handles native scrolling layouts with one window per
 column. It skips rebuilding stacks and relocating visible workspaces to
 other monitors. Hyprland may clamp offscreen widths. Windows opening on
 a visible workspace can still shift its contents, and apps that reuse
-an existing process may request focus independently. Use regular restore
-for stacks, exact column fractions and saved focus.
+an existing process may request focus independently. Use
+`danksession restore --previous --background=false` for stacks, saved
+column fractions and saved focus. That mode can switch workspaces.
 
 ### Command line
 
